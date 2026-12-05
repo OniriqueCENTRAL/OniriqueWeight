@@ -1,0 +1,68 @@
+name: AAX Windows
+
+# Lancée à la main (onglet Actions, ou « gh workflow run build-aax-windows.yml »).
+# Compile le .aaxplugin Windows, non signé : la signature PACE (wraptool) se fait ensuite sur un PC Windows.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  JUCE_TAG: 9.0.3
+
+jobs:
+  aax:
+    name: AAX Windows
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JUCE
+        shell: bash
+        run: git clone --depth 1 --branch "$JUCE_TAG" https://github.com/juce-framework/JUCE.git
+
+      - name: Configuration
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake -B build -A x64 -DONIRIQUE_AAX=ON 2>&1 | tee configure.log
+
+      - name: Compilation
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build build --config Release --target OniriqueWeight_AAX --parallel 2>&1 | tee build.log
+
+      - name: Paquet
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Compress-Archive -Path "build/OniriqueWeight_artefacts/Release/AAX/OniriqueWeight.aaxplugin" -DestinationPath dist/OniriqueWeight-Windows-AAX-non-signe.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OniriqueWeight-Windows-AAX
+          path: dist/*
+          if-no-files-found: error
+
+      # Le paquet sur une branche à lui, remplacée à chaque compilation : on le récupère avec git seul.
+      - name: Paquet sur une branche
+        shell: bash
+        run: |
+          cd dist
+          echo "${{ github.sha }} - $(date -u +%FT%TZ)" > BUILD.txt
+          git init -q
+          git config user.name "build"
+          git config user.email "build@users.noreply.github.com"
+          git checkout -q -b ci-build-Windows-AAX
+          git add -A
+          git commit -q -m "AAX Windows de ${{ github.sha }}"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "HEAD:ci-build-Windows-AAX"
+
+      - name: Journaux en cas d'échec
+        if: failure()
+        shell: bash
+        run: |
+          grep -n -E "error[: ]|Error:" configure.log build.log 2>/dev/null | head -100 || true
